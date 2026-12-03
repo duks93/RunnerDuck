@@ -123,7 +123,7 @@ struct AppUpdateServiceTests {
                 #expect(logURL.path(percentEncoded: false) == "/Users/user/Library/Caches/RunnerDuck/Update/update.log")
                 invocations.withLock { $0.append([executableURL.path(percentEncoded: false)] + arguments) }
                 return .zero
-            })
+            }, output: ProcessClient.testValue.output)
         ))
         #expect(await sut.installUpdate(commit: Self.newerCommit))
         #expect(requestedURL.withLock(\.self)?.absoluteString == "https://github.com/duks93/RunnerDuck/archive/\(Self.newerCommit).tar.gz")
@@ -158,7 +158,7 @@ struct AppUpdateServiceTests {
             }),
             processClient: .init(run: { executableURL, _, _ in
                 executableURL.lastPathComponent == "tar" ? .zero : 1
-            })
+            }, output: ProcessClient.testValue.output)
         ))
         #expect(!(await sut.installUpdate(commit: Self.newerCommit)))
     }
@@ -174,7 +174,7 @@ struct AppUpdateServiceTests {
             processClient: .init(run: { _, _, _ in
                 ran.withLock { $0 = true }
                 return .zero
-            })
+            }, output: ProcessClient.testValue.output)
         ))
         #expect(!(await sut.installUpdate(commit: Self.newerCommit)))
         #expect(!ran.withLock { $0 })
@@ -207,7 +207,7 @@ struct AppUpdateServiceTests {
                 return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
             }),
             nsWorkspaceClient: nsWorkspaceClient,
-            processClient: .init(run: { _, _, _ in 1 })
+            processClient: .init(run: { _, _, _ in 1 }, output: ProcessClient.testValue.output)
         ))
         await sut.send(.checkForUpdates)
         await sut.send(.installUpdate)

@@ -52,7 +52,7 @@ public struct ProcessClient: DependencyClient {
             defer { try? FileManager.default.removeItem(at: outputURL) }
             let output = try FileHandle(forWritingTo: outputURL)
             defer { try? output.close() }
-            nonisolated(unsafe) let process = Process()
+            let process = Process()
             process.executableURL = executableURL
             process.arguments = arguments
             process.standardInput = FileHandle.nullDevice
