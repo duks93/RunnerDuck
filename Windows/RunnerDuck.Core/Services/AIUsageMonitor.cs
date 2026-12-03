@@ -114,11 +114,13 @@ public sealed class AIUsageMonitor : IDisposable
 
     private static bool IsEnabled(AIUsageBundle bundle, AIUsageConfiguration configuration)
     {
-        var source = bundle.AccountID is not null ? AIUsageSource.OpenCodex : bundle.Provider switch
+        var isOpenCodex = bundle.AccountID?.StartsWith("openCodex/", StringComparison.Ordinal) == true;
+        var source = isOpenCodex ? AIUsageSource.OpenCodex : bundle.Provider switch
         {
             AIUsageProvider.ClaudeCode => AIUsageSource.ClaudeCode,
             AIUsageProvider.Codex => AIUsageSource.Codex,
             AIUsageProvider.Grok => AIUsageSource.Grok,
+            AIUsageProvider.Antigravity => AIUsageSource.Antigravity,
             _ => throw new ArgumentOutOfRangeException(nameof(bundle)),
         };
         return configuration.IsEnabled(source, isDetected: true);

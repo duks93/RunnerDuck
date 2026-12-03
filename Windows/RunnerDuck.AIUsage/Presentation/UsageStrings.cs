@@ -26,6 +26,7 @@ namespace RunnerDuck.AIUsage.Presentation;
 public sealed class UsageStrings
 {
     public required string FiveHourShort { get; init; }
+    public required string DailyShort { get; init; }
     public required string WeeklyShort { get; init; }
     public required string MonthlyShort { get; init; }
     public required string SignInExpired { get; init; }
@@ -41,6 +42,7 @@ public sealed class UsageStrings
     public static UsageStrings English { get; } = new()
     {
         FiveHourShort = "5h",
+        DailyShort = "Day",
         WeeklyShort = "Wk",
         MonthlyShort = "Mo",
         SignInExpired = "Sign-in expired",
@@ -57,6 +59,7 @@ public sealed class UsageStrings
     public static UsageStrings Korean { get; } = new()
     {
         FiveHourShort = "5시간",
+        DailyShort = "일간",
         WeeklyShort = "주간",
         MonthlyShort = "월간",
         SignInExpired = "로그인 만료",

@@ -172,6 +172,7 @@ public static class UsageCardBuilder
     internal static string ShortTitle(AIUsageWindowKind kind, UsageStrings strings) => kind.Type switch
     {
         AIUsageWindowKindType.FiveHour => strings.FiveHourShort,
+        AIUsageWindowKindType.Daily => strings.DailyShort,
         AIUsageWindowKindType.Weekly => strings.WeeklyShort,
         AIUsageWindowKindType.Monthly => strings.MonthlyShort,
         _ => kind.Model ?? "",

@@ -42,6 +42,7 @@ public static class AIUsageSourceExtensions
         AIUsageSource.ClaudeCode => "claudeCode",
         AIUsageSource.Codex => "codex",
         AIUsageSource.Grok => "grok",
+        AIUsageSource.Antigravity => "antigravity",
         AIUsageSource.OpenCodex => "openCodex",
         _ => throw new ArgumentOutOfRangeException(nameof(source)),
     };

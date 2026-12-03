@@ -63,3 +63,41 @@ public sealed class OpenCodexAccountsResponse
         [JsonPropertyName("resetAt")] public FlexibleNumber? ResetAt { get; init; }
     }
 }
+
+public sealed class OpenCodexQuotaPoolResponse
+{
+    [JsonPropertyName("schema")] public string? Schema { get; init; }
+    [JsonPropertyName("providers")] public IReadOnlyList<Provider>? Providers { get; init; }
+
+    public sealed class Provider
+    {
+        [JsonPropertyName("provider")] public string? Name { get; init; }
+        [JsonPropertyName("accounts")] public IReadOnlyList<Account>? Accounts { get; init; }
+        [JsonPropertyName("pooled")] public Pooled? PooledQuota { get; init; }
+    }
+
+    public sealed class Account
+    {
+        [JsonPropertyName("accountRef")] public string? AccountRef { get; init; }
+        [JsonPropertyName("label")] public string? Label { get; init; }
+        [JsonPropertyName("state")] public string? State { get; init; }
+        [JsonPropertyName("windows")] public IReadOnlyList<Window>? Windows { get; init; }
+    }
+
+    public sealed class Pooled
+    {
+        [JsonPropertyName("windows")] public IReadOnlyList<Window>? Windows { get; init; }
+    }
+
+    public sealed class Window
+    {
+        [JsonPropertyName("kind")] public string? Kind { get; init; }
+        [JsonPropertyName("label")] public string? Label { get; init; }
+        [JsonPropertyName("usedPercent")] public FlexibleNumber? UsedPercent { get; init; }
+        [JsonPropertyName("used")] public FlexibleNumber? Used { get; init; }
+        [JsonPropertyName("limit")] public FlexibleNumber? Limit { get; init; }
+        [JsonPropertyName("resetsAt")] public string? ResetsAt { get; init; }
+        [JsonPropertyName("scopeModel")] public string? ScopeModel { get; init; }
+        [JsonPropertyName("exhausted")] public bool? Exhausted { get; init; }
+    }
+}

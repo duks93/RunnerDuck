@@ -128,3 +128,33 @@ public sealed class GrokBillingResponse
         [JsonPropertyName("val")] public FlexibleNumber? Val { get; init; }
     }
 }
+
+public sealed class AntigravityUsageResponse
+{
+    [JsonPropertyName("status")] public string? Status { get; init; }
+    [JsonPropertyName("command")] public UsageCommand? Command { get; init; }
+
+    public sealed class UsageCommand
+    {
+        [JsonPropertyName("data")] public UsageData? Data { get; init; }
+    }
+
+    public sealed class UsageData
+    {
+        [JsonPropertyName("groups")] public IReadOnlyList<Group>? Groups { get; init; }
+    }
+
+    public sealed class Group
+    {
+        [JsonPropertyName("name")] public string? Name { get; init; }
+        [JsonPropertyName("buckets")] public IReadOnlyList<Bucket>? Buckets { get; init; }
+    }
+
+    public sealed class Bucket
+    {
+        [JsonPropertyName("name")] public string? Name { get; init; }
+        [JsonPropertyName("window")] public string? Window { get; init; }
+        [JsonPropertyName("remaining_fraction")] public FlexibleNumber? RemainingFraction { get; init; }
+        [JsonPropertyName("reset_time")] public string? ResetTime { get; init; }
+    }
+}

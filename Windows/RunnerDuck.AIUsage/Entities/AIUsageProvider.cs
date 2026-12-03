@@ -26,6 +26,8 @@ public enum AIUsageProvider
     ClaudeCode,
     Codex,
     Grok,
+    Antigravity,
+    OpenCodexRoute,
 }
 
 public enum AIUsageSource
@@ -33,6 +35,7 @@ public enum AIUsageSource
     ClaudeCode,
     Codex,
     Grok,
+    Antigravity,
     OpenCodex,
 }
 
@@ -43,6 +46,8 @@ public static class AIUsageProviderExtensions
         AIUsageProvider.ClaudeCode => "claudeCode",
         AIUsageProvider.Codex => "codex",
         AIUsageProvider.Grok => "grok",
+        AIUsageProvider.Antigravity => "antigravity",
+        AIUsageProvider.OpenCodexRoute => "openCodexRoute",
         _ => throw new ArgumentOutOfRangeException(nameof(provider)),
     };
 
@@ -51,7 +56,24 @@ public static class AIUsageProviderExtensions
         AIUsageProvider.ClaudeCode => "Claude Code",
         AIUsageProvider.Codex => "Codex",
         AIUsageProvider.Grok => "Grok",
+        AIUsageProvider.Antigravity => "Antigravity",
+        AIUsageProvider.OpenCodexRoute => "opencodex",
         _ => throw new ArgumentOutOfRangeException(nameof(provider)),
+    };
+
+    public static string RouteDisplayName(string route) => route switch
+    {
+        "anthropic2" => "Claude Code 2",
+        "antigravity-acp" => "Antigravity ACP",
+        "claude-cli" => "Claude Code CLI",
+        "command-code" => "Command Code",
+        "dsh-account" => "DSH",
+        "google-antigravity" => "Antigravity",
+        "minimax" => "MiniMax",
+        "workbuddy-ai" => "WorkBuddy",
+        _ => string.Join(' ', route
+            .Split(['-', '_'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => char.ToUpperInvariant(word[0]) + word[1..])),
     };
 
     public static AIUsageProvider? Provider(this AIUsageSource source) => source switch
@@ -59,6 +81,7 @@ public static class AIUsageProviderExtensions
         AIUsageSource.ClaudeCode => AIUsageProvider.ClaudeCode,
         AIUsageSource.Codex => AIUsageProvider.Codex,
         AIUsageSource.Grok => AIUsageProvider.Grok,
+        AIUsageSource.Antigravity => AIUsageProvider.Antigravity,
         _ => null,
     };
 }

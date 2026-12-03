@@ -36,16 +36,22 @@ public sealed record AIUsageBundle(
     IReadOnlyList<AIUsageWindow> Windows,
     DateTimeOffset LastUpdatedDate,
     string? AccountID = null,
-    string? AccountName = null
+    string? AccountName = null,
+    string? RouteName = null
 )
 {
     [JsonIgnore]
     public string ID => $"{Provider.RawValue()}/{AccountID ?? "local"}";
 
     [JsonIgnore]
+    public string ProviderDisplayName => Provider == AIUsageProvider.OpenCodexRoute && RouteName is not null
+        ? AIUsageProviderExtensions.RouteDisplayName(RouteName)
+        : Provider.DisplayName();
+
+    [JsonIgnore]
     public string DisplayName => AccountName is null
-        ? Provider.DisplayName()
-        : $"{Provider.DisplayName()} · {AccountName}";
+        ? ProviderDisplayName
+        : $"{ProviderDisplayName} · {AccountName}";
 
     [JsonIgnore]
     public IReadOnlyList<AIUsageWindow> SummaryWindows
@@ -56,10 +62,12 @@ public sealed record AIUsageBundle(
             {
                 return [];
             }
-            var fiveHour = Windows.FirstOrDefault(window => window.Kind == AIUsageWindowKind.FiveHour);
+            var shortest = Windows.FirstOrDefault(window => window.Kind == AIUsageWindowKind.FiveHour)
+                ?? Windows.FirstOrDefault(window => window.Kind == AIUsageWindowKind.Daily);
             var longest = Windows.FirstOrDefault(window => window.Kind == AIUsageWindowKind.Weekly)
                 ?? Windows.FirstOrDefault(window => window.Kind == AIUsageWindowKind.Monthly);
-            return new[] { fiveHour, longest }.OfType<AIUsageWindow>().ToList();
+            var summary = new[] { shortest, longest }.OfType<AIUsageWindow>().ToList();
+            return summary.Count == 0 ? Windows.Take(1).ToList() : summary;
         }
     }
 
@@ -70,7 +78,9 @@ public sealed record AIUsageBundle(
         && Windows.SequenceEqual(other.Windows)
         && LastUpdatedDate == other.LastUpdatedDate
         && AccountID == other.AccountID
-        && AccountName == other.AccountName;
+        && AccountName == other.AccountName
+        && RouteName == other.RouteName;
 
-    public override int GetHashCode() => HashCode.Combine(Provider, Status, Windows.Count, LastUpdatedDate, AccountID, AccountName);
+    public override int GetHashCode() =>
+        HashCode.Combine(Provider, Status, Windows.Count, LastUpdatedDate, AccountID, AccountName, RouteName);
 }

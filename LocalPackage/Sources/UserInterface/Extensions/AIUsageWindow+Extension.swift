@@ -33,6 +33,10 @@ extension AIUsageWindow {
             String(localized: "aiUsageMonthly", bundle: .module)
         case let .weeklyModel(model):
             String(localized: "aiUsageWeeklyModel:\(model)", bundle: .module)
+        case .daily:
+            String(localized: "aiUsageDaily", bundle: .module)
+        case let .custom(label):
+            label
         }
     }
 
@@ -46,6 +50,10 @@ extension AIUsageWindow {
             String(localized: "aiUsageMonthlyShort", bundle: .module)
         case let .weeklyModel(model):
             model
+        case .daily:
+            String(localized: "aiUsageDailyShort", bundle: .module)
+        case let .custom(label):
+            label
         }
     }
 

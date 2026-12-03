@@ -37,7 +37,9 @@ internal static class TestEnvironment
         IReadOnlyDictionary<string, string>? files = null,
         StubHttpHandler? handler = null,
         Func<string, bool>? pathExists = null,
-        DateTimeOffset? now = null
+        DateTimeOffset? now = null,
+        IReadOnlyDictionary<string, string>? executables = null,
+        Func<string, IReadOnlyList<string>, Task<string>>? runProcess = null
     )
     {
         var fileBodies = files ?? new Dictionary<string, string>();
@@ -51,6 +53,9 @@ internal static class TestEnvironment
             PathExists = path => pathExists?.Invoke(path.Replace('\\', '/')) ?? false,
             Http = new HttpClient(handler ?? new StubHttpHandler(_ => throw new HttpRequestException("offline"))),
             Now = () => now ?? Now,
+            FindExecutable = name => executables?.GetValueOrDefault(name),
+            RunProcessAsync = (fileName, arguments, _, _) =>
+                runProcess?.Invoke(fileName, arguments) ?? throw new InvalidOperationException("No process stub."),
         };
     }
 

@@ -686,6 +686,7 @@ internal sealed class SettingsForm : Form
         AIUsageSource.ClaudeCode => "Claude Code",
         AIUsageSource.Codex => "Codex",
         AIUsageSource.Grok => "Grok",
+        AIUsageSource.Antigravity => "Antigravity",
         AIUsageSource.OpenCodex => "opencodex",
         _ => source.ToString(),
     };

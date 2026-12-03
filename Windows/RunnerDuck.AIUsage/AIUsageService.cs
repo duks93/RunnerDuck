@@ -35,12 +35,17 @@ public sealed partial class AIUsageService
     private const string GrokAuthKeyPrefix = "https://auth.x.ai::";
     private const string GrokClientVersion = "0.2.93";
     private const int OpenCodexDefaultPort = 10100;
+    private const string OpenCodexQuotaPoolSchema = "ocx.quota-pool/1";
+    private const string ClaudeCLIRoute = "claude-cli";
+    private const string AntigravityExecutable = "agy";
 
     private static readonly Uri ClaudeCodeUsageURL = new("https://api.anthropic.com/api/oauth/usage");
     private static readonly Uri CodexUsageURL = new("https://chatgpt.com/backend-api/wham/usage");
     private static readonly Uri GrokBillingURL = new("https://cli-chat-proxy.grok.com/v1/billing");
     private static readonly Uri GrokCreditsURL = new("https://cli-chat-proxy.grok.com/v1/billing?format=credits");
     private static readonly string[] ModelLabels = ["Fable", "Opus", "Sonnet"];
+    private static readonly string[] AccountEndpointRoutes = ["anthropic", "openai", "xai"];
+    private static readonly TimeSpan AntigravityTimeout = TimeSpan.FromSeconds(30);
     private static readonly JsonSerializerOptions JsonOptions = new() { RespectNullableAnnotations = true };
 
     private readonly AIUsageEnvironment environment;
@@ -94,12 +99,19 @@ public sealed partial class AIUsageService
             (AIUsageProvider.Codex, new Uri(baseURL, "api/codex-auth/accounts")),
             (AIUsageProvider.Grok, new Uri(baseURL, "api/oauth/accounts?provider=xai&quota=1")),
         ];
+        var routesTask = FetchOpenCodexRoutesAsync(
+            new Uri(baseURL, "api/quota-pool"),
+            token,
+            ExcludedOpenCodexRoutes(excludingLoginsOf ?? new HashSet<AIUsageProvider>()),
+            cancellationToken
+        );
         var results = await Task.WhenAll(requests.Select(request =>
             FetchOpenCodexAccountsAsync(request.Provider, request.URL, token, cancellationToken)
         ));
         return results
             .SelectMany(providerBundles => providerBundles)
             .Where(bundle => !IsLocalLogin(bundle, localIdentityHashes))
+            .Concat(await routesTask)
             .ToList();
     }
 
@@ -114,6 +126,7 @@ public sealed partial class AIUsageService
                 AIUsageProvider.ClaudeCode => await FetchClaudeCodeWindowsAsync(cancellationToken),
                 AIUsageProvider.Codex => await FetchCodexWindowsAsync(cancellationToken),
                 AIUsageProvider.Grok => await FetchGrokWindowsAsync(cancellationToken),
+                AIUsageProvider.Antigravity or AIUsageProvider.OpenCodexRoute => throw new UsageException(UsageError.CredentialsNotFound),
                 _ => throw new ArgumentOutOfRangeException(nameof(provider)),
             };
             status = AIUsageStatus.Available;
@@ -145,7 +158,8 @@ public sealed partial class AIUsageService
                 var localBundles = providerBundles.Where(bundle => bundle.AccountID is null);
                 var accountBundles = providerBundles
                     .Where(bundle => bundle.AccountID is not null)
-                    .OrderBy(bundle => bundle.AccountName ?? "", StringComparer.Ordinal);
+                    .OrderBy(bundle => bundle.RouteName ?? "", StringComparer.Ordinal)
+                    .ThenBy(bundle => bundle.AccountName ?? "", StringComparer.Ordinal);
                 return localBundles.Concat(accountBundles);
             })
             .ToList();
@@ -199,6 +213,71 @@ public sealed partial class AIUsageService
             .Select(custom => Window(AIUsageWindowKind.WeeklyModel(custom.Label), custom.Percent, custom.ResetAt));
         return standardWindows.Concat(customWindows).OfType<AIUsageWindow>().ToList();
     }
+
+    internal static IReadOnlyList<AIUsageBundle> Bundles(AntigravityUsageResponse response, DateTimeOffset lastUpdatedDate)
+    {
+        if (response.Status != "SUCCESS")
+        {
+            return [];
+        }
+        return (response.Command?.Data?.Groups ?? [])
+            .Where(group => group.Name is { Length: > 0 })
+            .Select(group => new AIUsageBundle(
+                AIUsageProvider.Antigravity,
+                AIUsageStatus.Available,
+                Windows(group.Buckets ?? []),
+                lastUpdatedDate,
+                AntigravityGroupID(group.Name!),
+                AntigravityGroupName(group.Name!)
+            ))
+            .Where(bundle => bundle.Windows.Count > 0)
+            .ToList();
+    }
+
+    internal static IReadOnlyList<AIUsageWindow> Windows(IEnumerable<AntigravityUsageResponse.Bucket> buckets) =>
+        buckets
+            .Select(bucket =>
+                AntigravityWindowKind(bucket) is { } kind
+                    && bucket.RemainingFraction?.Value is { } remaining
+                    && NormalizedPercentage((1 - remaining) * 100) is { } percentage
+                    ? new AIUsageWindow(kind, percentage, DateFromString(bucket.ResetTime) is { } date && date > DateTimeOffset.UnixEpoch ? date : null)
+                    : null
+            )
+            .OfType<AIUsageWindow>()
+            .DistinctBy(window => window.Kind)
+            .ToList();
+
+    internal static IReadOnlySet<string> ExcludedOpenCodexRoutes(IReadOnlySet<AIUsageProvider> localProviders) =>
+        localProviders.Contains(AIUsageProvider.ClaudeCode)
+            ? new HashSet<string>(AccountEndpointRoutes.Append(ClaudeCLIRoute), StringComparer.Ordinal)
+            : new HashSet<string>(AccountEndpointRoutes, StringComparer.Ordinal);
+
+    internal static IReadOnlyList<AIUsageBundle> Bundles(
+        OpenCodexQuotaPoolResponse pool,
+        IReadOnlySet<string> excludedRoutes,
+        DateTimeOffset lastUpdatedDate
+    )
+    {
+        if (pool.Schema != OpenCodexQuotaPoolSchema)
+        {
+            return [];
+        }
+        return (pool.Providers ?? [])
+            .Where(provider => provider.Name is { Length: > 0 } route && !excludedRoutes.Contains(route))
+            .SelectMany(provider => RouteBundles(provider, lastUpdatedDate))
+            .ToList();
+    }
+
+    internal static IReadOnlyList<AIUsageWindow> Windows(IEnumerable<OpenCodexQuotaPoolResponse.Window> windows) =>
+        windows
+            .Select(window =>
+                QuotaPoolWindowKind(window) is { } kind && NormalizedPercentage(QuotaPoolUsedPercent(window)) is { } percentage
+                    ? new AIUsageWindow(kind, percentage, DateFromString(window.ResetsAt))
+                    : null
+            )
+            .OfType<AIUsageWindow>()
+            .DistinctBy(window => window.Kind)
+            .ToList();
 
     internal static IReadOnlyList<AIUsageWindow> Windows(ClaudeCodeUsageResponse response)
     {
@@ -338,6 +417,84 @@ public sealed partial class AIUsageService
         return IsSameIdentity(accountID, identityHash);
     }
 
+    private static IEnumerable<AIUsageBundle> RouteBundles(OpenCodexQuotaPoolResponse.Provider provider, DateTimeOffset lastUpdatedDate)
+    {
+        var route = provider.Name!;
+        var accounts = (provider.Accounts ?? []).Where(account => account.AccountRef is { Length: > 0 }).ToList();
+        if (accounts.Count == 0)
+        {
+            var pooledWindows = Windows(provider.PooledQuota?.Windows ?? []);
+            return pooledWindows.Count == 0
+                ? []
+                : [new AIUsageBundle(AIUsageProvider.OpenCodexRoute, AIUsageStatus.Available, pooledWindows, lastUpdatedDate, $"openCodex/{route}", null, route)];
+        }
+        return accounts.Select((account, index) =>
+        {
+            var windows = Windows(account.Windows ?? []);
+            var status = account.State == "reauth"
+                ? AIUsageStatus.SignInRequired
+                : windows.Count == 0 ? AIUsageStatus.Failed : AIUsageStatus.Available;
+            return new AIUsageBundle(
+                AIUsageProvider.OpenCodexRoute,
+                status,
+                status == AIUsageStatus.Available ? windows : [],
+                lastUpdatedDate,
+                $"openCodex/{route}/{account.AccountRef}",
+                accounts.Count == 1 ? null : account.Label ?? $"#{index + 1}",
+                route
+            );
+        });
+    }
+
+    private static AIUsageWindowKind? AntigravityWindowKind(AntigravityUsageResponse.Bucket bucket) => bucket.Window switch
+    {
+        "5h" => AIUsageWindowKind.FiveHour,
+        "daily" => AIUsageWindowKind.Daily,
+        "weekly" => AIUsageWindowKind.Weekly,
+        "monthly" => AIUsageWindowKind.Monthly,
+        _ when bucket.Name is { Length: > 0 } name => AIUsageWindowKind.Custom(name),
+        _ => null,
+    };
+
+    private static string AntigravityGroupID(string name) =>
+        string.Join('-', NonAlphanumerics().Split(name.ToLowerInvariant()).Where(part => part.Length > 0));
+
+    private static string AntigravityGroupName(string name)
+    {
+        const string suffix = " models";
+        var trimmed = name.Trim();
+        return trimmed.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && trimmed.Length > suffix.Length
+            ? trimmed[..^suffix.Length]
+            : trimmed;
+    }
+
+    [GeneratedRegex("[^a-z0-9]+")]
+    private static partial Regex NonAlphanumerics();
+
+    private static AIUsageWindowKind? QuotaPoolWindowKind(OpenCodexQuotaPoolResponse.Window window) => window.Kind switch
+    {
+        "burst_5h" => AIUsageWindowKind.FiveHour,
+        "daily" => AIUsageWindowKind.Daily,
+        "weekly" when window.ScopeModel is { Length: > 0 } model => AIUsageWindowKind.WeeklyModel(model),
+        "weekly" => AIUsageWindowKind.Weekly,
+        "monthly" when window.ScopeModel is null => AIUsageWindowKind.Monthly,
+        _ when window.Label is { Length: > 0 } label => AIUsageWindowKind.Custom(label),
+        _ => null,
+    };
+
+    private static double? QuotaPoolUsedPercent(OpenCodexQuotaPoolResponse.Window window)
+    {
+        if (window.UsedPercent?.Value is { } usedPercent)
+        {
+            return usedPercent;
+        }
+        if (window.Used?.Value is { } used && window.Limit?.Value is { } limit && limit > 0)
+        {
+            return used / limit * 100;
+        }
+        return window.Exhausted == true ? 100 : null;
+    }
+
     private static string LogDescription(AIUsageBundle bundle) => bundle.Status switch
     {
         AIUsageStatus.Available => $"available({bundle.Windows.Count})",
@@ -355,6 +512,10 @@ public sealed partial class AIUsageService
         {
             return await FetchOpenCodexUsageAsync(localProviders, cancellationToken);
         }
+        if (provider == AIUsageProvider.Antigravity)
+        {
+            return await FetchAntigravityUsageAsync(cancellationToken);
+        }
         return await FetchUsageAsync(provider, cancellationToken) is { } bundle ? [bundle] : [];
     }
 
@@ -367,6 +528,7 @@ public sealed partial class AIUsageService
                 AIUsageSource.ClaudeCode => LoadClaudeCodeCredentials() is not null,
                 AIUsageSource.Codex => LoadCodexTokens() is not null,
                 AIUsageSource.Grok => LoadGrokAuthEntry() is not null,
+                AIUsageSource.Antigravity => environment.FindExecutable(AntigravityExecutable) is not null,
                 AIUsageSource.OpenCodex => environment.PathExists(OpenCodexDirectory),
                 _ => false,
             };
@@ -429,6 +591,46 @@ public sealed partial class AIUsageService
                 .Where(account => account.IsMain != true)
                 .Select(account => Bundle(account, provider, now))
                 .ToList();
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return [];
+        }
+    }
+
+    private async Task<IReadOnlyList<AIUsageBundle>> FetchAntigravityUsageAsync(CancellationToken cancellationToken)
+    {
+        if (environment.FindExecutable(AntigravityExecutable) is not { } executable)
+        {
+            return [];
+        }
+        try
+        {
+            var output = await environment.RunProcessAsync(executable, ["usage", "--json"], AntigravityTimeout, cancellationToken);
+            var response = Decode<AntigravityUsageResponse>(Encoding.UTF8.GetBytes(output));
+            var bundles = Bundles(response, environment.Now());
+            return bundles.Count > 0 ? bundles : throw new UsageException(UsageError.NoWindows, response.Status);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            environment.Log($"Fetching AI usage failed ({AIUsageProvider.Antigravity.RawValue()}): {exception.Message}");
+            return [new AIUsageBundle(AIUsageProvider.Antigravity, AIUsageStatus.Failed, [], environment.Now())];
+        }
+    }
+
+    private async Task<IReadOnlyList<AIUsageBundle>> FetchOpenCodexRoutesAsync(
+        Uri url,
+        string? token,
+        IReadOnlySet<string> excludedRoutes,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            using var request = Request(url, ("x-opencodex-api-key", token), ("Authorization", token is null ? null : $"Bearer {token}"));
+            return TryDecode<OpenCodexQuotaPoolResponse>(await SendAsync(request, cancellationToken)) is { } pool
+                ? Bundles(pool, excludedRoutes, environment.Now())
+                : [];
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
