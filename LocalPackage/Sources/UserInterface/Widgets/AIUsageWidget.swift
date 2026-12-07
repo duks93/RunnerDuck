@@ -47,7 +47,7 @@ struct AIUsageWidgetEntry: TimelineEntry {
 
     static let placeholder = AIUsageWidgetEntry(
         date: .now,
-        aiUsageBundles: AIUsageProvider.allCases.map { provider in
+        aiUsageBundles: AIUsageProvider.allCases.filter { $0 != .openCodexRoute }.map { provider in
             AIUsageBundle(
                 provider: provider,
                 status: .available([

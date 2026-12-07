@@ -23,6 +23,7 @@ import Foundation
 
 public struct ProcessClient: DependencyClient {
     public var run: @Sendable (URL, [String], URL) async throws -> Int32
+    public var output: @Sendable (URL, [String], Duration) async throws -> Data
 
     public static let liveValue = Self(
         run: { executableURL, arguments, logURL in
@@ -42,10 +43,45 @@ public struct ProcessClient: DependencyClient {
                     continuation.resume(throwing: error)
                 }
             }
+        },
+        output: { executableURL, arguments, timeout in
+            let outputURL = URL.temporaryDirectory.appending(path: "RunnerDuck-\(UUID().uuidString).out")
+            guard FileManager.default.createFile(atPath: outputURL.path(percentEncoded: false), contents: nil) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            defer { try? FileManager.default.removeItem(at: outputURL) }
+            let output = try FileHandle(forWritingTo: outputURL)
+            defer { try? output.close() }
+            let process = Process()
+            process.executableURL = executableURL
+            process.arguments = arguments
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            let watchdog = Task {
+                try await Task.sleep(for: timeout)
+                if process.isRunning {
+                    process.terminate()
+                }
+            }
+            defer { watchdog.cancel() }
+            let status = try await withCheckedThrowingContinuation { continuation in
+                process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+                do {
+                    try process.run()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+            guard status == .zero else {
+                throw CocoaError(.executableLoad)
+            }
+            return try Data(contentsOf: outputURL)
         }
     )
 
     public static let testValue = Self(
-        run: { _, _, _ in throw CocoaError(.executableNotLoadable) }
+        run: { _, _, _ in throw CocoaError(.executableNotLoadable) },
+        output: { _, _, _ in throw CocoaError(.executableNotLoadable) }
     )
 }

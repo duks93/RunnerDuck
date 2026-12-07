@@ -23,6 +23,8 @@ public enum AIUsageProvider: String, Sendable, CaseIterable, Identifiable, Codab
     case claudeCode
     case codex
     case grok
+    case antigravity
+    case openCodexRoute
 
     public var id: String { rawValue }
 }

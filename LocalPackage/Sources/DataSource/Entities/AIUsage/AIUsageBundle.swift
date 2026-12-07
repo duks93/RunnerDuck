@@ -25,6 +25,7 @@ public struct AIUsageBundle: Sendable, Identifiable, Equatable, Codable {
     public var provider: AIUsageProvider
     public var accountID: String?
     public var accountName: String?
+    public var routeName: String?
     public var status: Status
     public var lastUpdatedDate: Date
 
@@ -34,21 +35,24 @@ public struct AIUsageBundle: Sendable, Identifiable, Equatable, Codable {
 
     public var summaryWindows: [AIUsageWindow] {
         guard case let .available(windows) = status else { return [] }
-        let fiveHour = windows.first { $0.kind == .fiveHour }
+        let shortest = windows.first { $0.kind == .fiveHour } ?? windows.first { $0.kind == .daily }
         let longest = windows.first { $0.kind == .weekly } ?? windows.first { $0.kind == .monthly }
-        return [fiveHour, longest].compactMap(\.self)
+        let summary = [shortest, longest].compactMap(\.self)
+        return summary.isEmpty ? Array(windows.prefix(1)) : summary
     }
 
     public init(
         provider: AIUsageProvider,
         accountID: String? = nil,
         accountName: String? = nil,
+        routeName: String? = nil,
         status: Status,
         lastUpdatedDate: Date
     ) {
         self.provider = provider
         self.accountID = accountID
         self.accountName = accountName
+        self.routeName = routeName
         self.status = status
         self.lastUpdatedDate = lastUpdatedDate
     }

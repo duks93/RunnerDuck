@@ -29,15 +29,20 @@ public enum AIUsageWindowKindType
     Weekly,
     Monthly,
     WeeklyModel,
+    Daily,
+    Custom,
 }
 
 public readonly record struct AIUsageWindowKind(AIUsageWindowKindType Type, string? Model = null)
 {
     public static AIUsageWindowKind FiveHour { get; } = new(AIUsageWindowKindType.FiveHour);
+    public static AIUsageWindowKind Daily { get; } = new(AIUsageWindowKindType.Daily);
     public static AIUsageWindowKind Weekly { get; } = new(AIUsageWindowKindType.Weekly);
     public static AIUsageWindowKind Monthly { get; } = new(AIUsageWindowKindType.Monthly);
 
     public static AIUsageWindowKind WeeklyModel(string model) => new(AIUsageWindowKindType.WeeklyModel, model);
+
+    public static AIUsageWindowKind Custom(string label) => new(AIUsageWindowKindType.Custom, label);
 }
 
 public sealed record AIUsageWindow(AIUsageWindowKind Kind, double Percentage, DateTimeOffset? ResetDate = null)

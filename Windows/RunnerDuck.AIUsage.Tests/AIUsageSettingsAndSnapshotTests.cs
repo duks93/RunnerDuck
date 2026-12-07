@@ -20,6 +20,7 @@ public sealed class AIUsageSourceSettingsTests
                 new AIUsageSourceState(AIUsageSource.ClaudeCode, false, false),
                 new AIUsageSourceState(AIUsageSource.Codex, true, true),
                 new AIUsageSourceState(AIUsageSource.Grok, false, false),
+                new AIUsageSourceState(AIUsageSource.Antigravity, false, false),
                 new AIUsageSourceState(AIUsageSource.OpenCodex, true, true),
             },
             sut.SourceStates()
@@ -27,8 +28,8 @@ public sealed class AIUsageSourceSettingsTests
         var configuration = new AIUsageConfiguration();
         configuration.Set(AIUsageSource.Codex, false);
         configuration.Set(AIUsageSource.Grok, true);
-        Assert.Equal(new[] { false, false, true, true }, sut.SourceStates(configuration).Select(state => state.IsEnabled));
-        Assert.Equal(new[] { false, true, false, true }, sut.SourceStates(configuration).Select(state => state.IsDetected));
+        Assert.Equal(new[] { false, false, true, false, true }, sut.SourceStates(configuration).Select(state => state.IsEnabled));
+        Assert.Equal(new[] { false, true, false, false, true }, sut.SourceStates(configuration).Select(state => state.IsDetected));
     }
 
     [Fact]

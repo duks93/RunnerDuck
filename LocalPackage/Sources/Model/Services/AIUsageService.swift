@@ -30,6 +30,10 @@ struct AIUsageService {
     static let grokAuthKeyPrefix = "https://auth.x.ai::"
     static let grokClientVersion = "0.2.93"
     static let openCodexDefaultPort = 10100
+    static let openCodexQuotaPoolSchema = "ocx.quota-pool/1"
+    static let openCodexAccountEndpointRoutes: Set<String> = ["anthropic", "openai", "xai"]
+    static let openCodexClaudeCLIRoute = "claude-cli"
+    static let antigravityTimeout = Duration.seconds(30)
 
     private let appStateClient: AppStateClient
     private let dataClient: DataClient
@@ -37,6 +41,7 @@ struct AIUsageService {
     private let fileManagerClient: FileManagerClient
     private let httpClient: HTTPClient
     private let keychainClient: KeychainClient
+    private let processClient: ProcessClient
     private let aiUsageWidgetService: AIUsageWidgetService
     private let logService: LogService
     private let userDefaultsRepository: UserDefaultsRepository
@@ -48,6 +53,7 @@ struct AIUsageService {
         self.fileManagerClient = appDependencies.fileManagerClient
         self.httpClient = appDependencies.httpClient
         self.keychainClient = appDependencies.keychainClient
+        self.processClient = appDependencies.processClient
         self.aiUsageWidgetService = .init(appDependencies)
         self.logService = .init(appDependencies)
         self.userDefaultsRepository = .init(appDependencies.userDefaultsClient)
@@ -122,6 +128,9 @@ struct AIUsageService {
                     guard let provider = source.provider else {
                         return await fetchOpenCodexUsage(excludingLoginsOf: Set(enabledSources.compactMap(\.provider)))
                     }
+                    guard provider != .antigravity else {
+                        return await fetchAntigravityUsage()
+                    }
                     return await fetchUsage(of: provider).map { [$0] } ?? []
                 }
             }
@@ -158,18 +167,96 @@ struct AIUsageService {
                 URLQueryItem(name: "quota", value: "1"),
             ])),
         ]
+        let quotaPoolURL = baseURL.appending(path: "api/quota-pool")
+        let excludedRoutes = Self.excludedOpenCodexRoutes(localProviders: localProviders)
+        async let routes = fetchOpenCodexRoutes(from: quotaPoolURL, token: token, excluding: excludedRoutes)
         let bundles = await withTaskGroup(of: [AIUsageBundle].self) { group in
             requests.forEach { provider, url in
                 group.addTask { await fetchOpenCodexAccounts(of: provider, from: url, token: token) }
             }
             return await group.reduce(into: []) { $0 += $1 }
         }
-        return bundles.filter { bundle in
+        let accountBundles = bundles.filter { bundle in
             guard let identityHash = localIdentityHashes[bundle.provider],
                   let accountID = bundle.accountID?.split(separator: "/").last else {
                 return true
             }
             return !Self.isSameIdentity(openCodexAccountID: String(accountID), identityHash: identityHash)
+        }
+        return accountBundles + (await routes)
+    }
+
+    func fetchAntigravityUsage() async -> [AIUsageBundle] {
+        guard let executableURL = antigravityExecutableURL() else { return [] }
+        do {
+            let data = try await processClient.output(executableURL, ["usage", "--json"], Self.antigravityTimeout)
+            let response = try decode(AntigravityUsageResponse.self, from: data)
+            let bundles = Self.bundles(from: response, lastUpdatedDate: dateClient.now())
+            guard !bundles.isEmpty else {
+                throw UsageError.noWindows
+            }
+            return bundles
+        } catch {
+            logService.error(.fetchingAIUsageFailed(AIUsageProvider.antigravity.rawValue, error))
+            return [AIUsageBundle(provider: .antigravity, status: .failed, lastUpdatedDate: dateClient.now())]
+        }
+    }
+
+    static func bundles(from response: AntigravityUsageResponse, lastUpdatedDate: Date) -> [AIUsageBundle] {
+        guard response.status == "SUCCESS" else { return [] }
+        return (response.command?.data?.groups ?? []).compactMap { group -> AIUsageBundle? in
+            guard let name = group.name, !name.isEmpty else { return nil }
+            let groupWindows = windows(from: group.buckets ?? [])
+            guard !groupWindows.isEmpty else { return nil }
+            return AIUsageBundle(
+                provider: .antigravity,
+                accountID: antigravityGroupID(of: name),
+                accountName: antigravityGroupName(of: name),
+                status: .available(groupWindows),
+                lastUpdatedDate: lastUpdatedDate
+            )
+        }
+    }
+
+    static func windows(from buckets: [AntigravityUsageResponse.Bucket]) -> [AIUsageWindow] {
+        buckets.reduce(into: []) { windows, bucket in
+            guard let kind = kind(of: bucket),
+                  let remaining = bucket.remainingFraction?.value,
+                  let percentage = normalizedPercentage((1 - remaining) * 100),
+                  !windows.contains(where: { $0.kind == kind }) else {
+                return
+            }
+            let resetDate = date(from: bucket.resetTime).flatMap { $0.timeIntervalSince1970 > .zero ? $0 : nil }
+            windows.append(AIUsageWindow(kind: kind, percentage: percentage, resetDate: resetDate))
+        }
+    }
+
+    static func excludedOpenCodexRoutes(localProviders: Set<AIUsageProvider>) -> Set<String> {
+        localProviders.contains(.claudeCode)
+            ? openCodexAccountEndpointRoutes.union([openCodexClaudeCLIRoute])
+            : openCodexAccountEndpointRoutes
+    }
+
+    static func bundles(
+        from pool: OpenCodexQuotaPoolResponse,
+        excluding excludedRoutes: Set<String>,
+        lastUpdatedDate: Date
+    ) -> [AIUsageBundle] {
+        guard pool.schema == openCodexQuotaPoolSchema else { return [] }
+        return (pool.providers ?? []).flatMap { provider -> [AIUsageBundle] in
+            guard let route = provider.provider, !route.isEmpty, !excludedRoutes.contains(route) else { return [] }
+            return routeBundles(of: route, from: provider, lastUpdatedDate: lastUpdatedDate)
+        }
+    }
+
+    static func windows(from poolWindows: [OpenCodexQuotaPoolResponse.Window]) -> [AIUsageWindow] {
+        poolWindows.reduce(into: []) { windows, poolWindow in
+            guard let kind = kind(of: poolWindow),
+                  let percentage = normalizedPercentage(usedPercent(of: poolWindow)),
+                  !windows.contains(where: { $0.kind == kind }) else {
+                return
+            }
+            windows.append(AIUsageWindow(kind: kind, percentage: percentage, resetDate: date(from: poolWindow.resetsAt)))
         }
     }
 
@@ -189,6 +276,7 @@ struct AIUsageService {
             case .claudeCode: try await fetchClaudeCodeWindows()
             case .codex: try await fetchCodexWindows()
             case .grok: try await fetchGrokWindows()
+            case .antigravity, .openCodexRoute: throw UsageError.credentialsNotFound
             }
             status = .available(windows)
         } catch UsageError.credentialsNotFound {
@@ -208,7 +296,7 @@ struct AIUsageService {
             let localBundles = providerBundles.filter { $0.accountID == nil }
             let accountBundles = providerBundles
                 .filter { $0.accountID != nil }
-                .sorted { ($0.accountName ?? "") < ($1.accountName ?? "") }
+                .sorted { ($0.routeName ?? "", $0.accountName ?? "") < ($1.routeName ?? "", $1.accountName ?? "") }
             return localBundles + accountBundles
         }
     }
@@ -346,6 +434,99 @@ struct AIUsageService {
         date(from: flexibleDate?.rawValue) ?? date(fromEpoch: flexibleDate?.number)
     }
 
+    private static func openCodexRequest(url: URL, token: String?) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let token {
+            request.setValue(token, forHTTPHeaderField: "x-opencodex-api-key")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    private static func routeBundles(
+        of route: String,
+        from provider: OpenCodexQuotaPoolResponse.Provider,
+        lastUpdatedDate: Date
+    ) -> [AIUsageBundle] {
+        let accounts = (provider.accounts ?? []).filter { !($0.accountRef ?? "").isEmpty }
+        guard !accounts.isEmpty else {
+            let pooledWindows = windows(from: provider.pooled?.windows ?? [])
+            guard !pooledWindows.isEmpty else { return [] }
+            return [AIUsageBundle(
+                provider: .openCodexRoute,
+                accountID: "openCodex/\(route)",
+                routeName: route,
+                status: .available(pooledWindows),
+                lastUpdatedDate: lastUpdatedDate
+            )]
+        }
+        return accounts.enumerated().map { index, account in
+            let accountWindows = windows(from: account.windows ?? [])
+            let status: AIUsageBundle.Status = if account.state == "reauth" {
+                .signInRequired
+            } else if accountWindows.isEmpty {
+                .failed
+            } else {
+                .available(accountWindows)
+            }
+            return AIUsageBundle(
+                provider: .openCodexRoute,
+                accountID: "openCodex/\(route)/\(account.accountRef ?? "")",
+                accountName: accounts.count == 1 ? nil : account.label ?? "#\(index + 1)",
+                routeName: route,
+                status: status,
+                lastUpdatedDate: lastUpdatedDate
+            )
+        }
+    }
+
+    private static func kind(of bucket: AntigravityUsageResponse.Bucket) -> AIUsageWindow.Kind? {
+        switch bucket.window ?? "" {
+        case "5h": .fiveHour
+        case "daily": .daily
+        case "weekly": .weekly
+        case "monthly": .monthly
+        default: bucket.name.flatMap { $0.isEmpty ? nil : AIUsageWindow.Kind.custom($0) }
+        }
+    }
+
+    private static func antigravityGroupID(of name: String) -> String {
+        name.lowercased()
+            .split(whereSeparator: { !($0.isLetter || $0.isNumber) || !$0.isASCII })
+            .joined(separator: "-")
+    }
+
+    private static func antigravityGroupName(of name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        let suffix = " models"
+        guard trimmed.count > suffix.count, trimmed.lowercased().hasSuffix(suffix) else { return trimmed }
+        return String(trimmed.dropLast(suffix.count))
+    }
+
+    private static func kind(of poolWindow: OpenCodexQuotaPoolResponse.Window) -> AIUsageWindow.Kind? {
+        let scopeModel = poolWindow.scopeModel.flatMap { $0.isEmpty ? nil : $0 }
+        let label = poolWindow.label.flatMap { $0.isEmpty ? nil : $0 }
+        return switch (poolWindow.kind ?? "", scopeModel) {
+        case ("burst_5h", _): .fiveHour
+        case ("daily", _): .daily
+        case let ("weekly", model?): .weeklyModel(model)
+        case ("weekly", nil): .weekly
+        case ("monthly", nil): .monthly
+        default: label.map(AIUsageWindow.Kind.custom)
+        }
+    }
+
+    private static func usedPercent(of poolWindow: OpenCodexQuotaPoolResponse.Window) -> Double? {
+        if let usedPercent = poolWindow.usedPercent?.value {
+            return usedPercent
+        }
+        if let used = poolWindow.used?.value, let limit = poolWindow.limit?.value, limit > .zero {
+            return used / limit * 100
+        }
+        return poolWindow.exhausted == true ? 100 : nil
+    }
+
     private static func modelLabel(from displayName: String?) -> String? {
         let lowercased = displayName?.lowercased() ?? ""
         return ["Fable", "Opus", "Sonnet"].first { lowercased.contains($0.lowercased()) }
@@ -364,8 +545,17 @@ struct AIUsageService {
         case .claudeCode: (try? loadClaudeCodeCredentials()) != nil
         case .codex: (try? loadCodexTokens()) != nil
         case .grok: (try? loadGrokAuthEntry()) != nil
+        case .antigravity: antigravityExecutableURL() != nil
         case .openCodex: fileManagerClient.fileExists(openCodexDirectory.path(percentEncoded: false))
         }
+    }
+
+    private func antigravityExecutableURL() -> URL? {
+        [
+            homeDirectory.appending(path: ".local/bin/agy"),
+            URL(filePath: "/opt/homebrew/bin/agy"),
+            URL(filePath: "/usr/local/bin/agy"),
+        ].first { fileManagerClient.fileExists($0.path(percentEncoded: false)) }
     }
 
     private func localIdentityHashes(of providers: Set<AIUsageProvider>) -> [AIUsageProvider: String] {
@@ -393,13 +583,7 @@ struct AIUsageService {
     }
 
     private func fetchOpenCodexAccounts(of provider: AIUsageProvider, from url: URL, token: String?) async -> [AIUsageBundle] {
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token {
-            request.setValue(token, forHTTPHeaderField: "x-opencodex-api-key")
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        guard let data = try? await send(request),
+        guard let data = try? await send(Self.openCodexRequest(url: url, token: token)),
               let response = try? JSONDecoder().decode(OpenCodexAccountsResponse.self, from: data) else {
             return []
         }
@@ -407,6 +591,14 @@ struct AIUsageService {
         return (response.accounts ?? [])
             .filter { $0.isMain != true }
             .map { Self.bundle(from: $0, of: provider, lastUpdatedDate: now) }
+    }
+
+    private func fetchOpenCodexRoutes(from url: URL, token: String?, excluding excludedRoutes: Set<String>) async -> [AIUsageBundle] {
+        guard let data = try? await send(Self.openCodexRequest(url: url, token: token)),
+              let pool = try? JSONDecoder().decode(OpenCodexQuotaPoolResponse.self, from: data) else {
+            return []
+        }
+        return Self.bundles(from: pool, excluding: excludedRoutes, lastUpdatedDate: dateClient.now())
     }
 
     private func fetchClaudeCodeWindows() async throws -> [AIUsageWindow] {

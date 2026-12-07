@@ -54,3 +54,36 @@ public struct OpenCodexAccountsResponse: Decodable, Sendable {
         public var resetAt: FlexibleNumber?
     }
 }
+
+public struct OpenCodexQuotaPoolResponse: Decodable, Sendable {
+    public var schema: String?
+    public var providers: [Provider]?
+
+    public struct Provider: Decodable, Sendable {
+        public var provider: String?
+        public var accounts: [Account]?
+        public var pooled: Pooled?
+    }
+
+    public struct Account: Decodable, Sendable {
+        public var accountRef: String?
+        public var label: String?
+        public var state: String?
+        public var windows: [Window]?
+    }
+
+    public struct Pooled: Decodable, Sendable {
+        public var windows: [Window]?
+    }
+
+    public struct Window: Decodable, Sendable {
+        public var kind: String?
+        public var label: String?
+        public var usedPercent: FlexibleNumber?
+        public var used: FlexibleNumber?
+        public var limit: FlexibleNumber?
+        public var resetsAt: String?
+        public var scopeModel: String?
+        public var exhausted: Bool?
+    }
+}

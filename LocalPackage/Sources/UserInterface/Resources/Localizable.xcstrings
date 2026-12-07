@@ -535,6 +535,40 @@
         }
       }
     },
+    "aiUsageDaily": {
+      "comment": "A label for the daily usage limit of an AI coding assistant.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일간"
+          }
+        }
+      }
+    },
+    "aiUsageDailyShort": {
+      "comment": "A short label for the daily usage limit.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Day"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일간"
+          }
+        }
+      }
+    },
     "aiUsageDetected": {
       "comment": "A caption indicating that a sign-in for the AI coding assistant was found on this Mac.",
       "localizations": {

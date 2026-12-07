@@ -130,6 +130,38 @@ public struct CodexUsageResponse: Decodable, Sendable {
     }
 }
 
+public struct AntigravityUsageResponse: Decodable, Sendable {
+    public var status: String?
+    public var command: Command?
+
+    public struct Command: Decodable, Sendable {
+        public var data: CommandData?
+    }
+
+    public struct CommandData: Decodable, Sendable {
+        public var groups: [Group]?
+    }
+
+    public struct Group: Decodable, Sendable {
+        public var name: String?
+        public var buckets: [Bucket]?
+    }
+
+    public struct Bucket: Decodable, Sendable {
+        public var name: String?
+        public var window: String?
+        public var remainingFraction: FlexibleNumber?
+        public var resetTime: String?
+
+        enum CodingKeys: String, CodingKey {
+            case name
+            case window
+            case remainingFraction = "remaining_fraction"
+            case resetTime = "reset_time"
+        }
+    }
+}
+
 public struct GrokAuthEntry: Decodable, Sendable {
     public var key: String
     public var userID: String?

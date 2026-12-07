@@ -260,6 +260,99 @@ struct AIUsageServiceTests {
     }
 }
 
+struct AIUsageServiceAntigravityTests {
+    private let usageJSON = """
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    { "id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly",
+                      "remaining_fraction": 0.5, "reset_time": "2026-12-08T06:17:45Z" },
+                    { "id": "gemini-5h", "name": "Five Hour Limit Remaining", "window": "5h",
+                      "remaining_fraction": 0.75, "reset_time": "2026-12-03T07:03:13Z" }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    { "id": "3p-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.25 },
+                    { "id": "3p-5h", "name": "Five Hour Limit Remaining", "window": "5h",
+                      "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z" }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """
+
+    @Test
+    func fetchAntigravityUsage_maps_cli_groups_to_bundles() async {
+        let calls = AllocatedUnfairLock<[(URL, [String])]>(initialState: [])
+        let sut = AIUsageService(.testDependencies(
+            fileManagerClient: testDependency(of: FileManagerClient.self) {
+                $0.fileExists = { $0 == "/opt/homebrew/bin/agy" }
+            },
+            processClient: testDependency(of: ProcessClient.self) { [usageJSON] in
+                $0.output = { url, arguments, _ in
+                    calls.withLock { $0.append((url, arguments)) }
+                    return Data(usageJSON.utf8)
+                }
+            }
+        ))
+        #expect(sut.sourceStates().first { $0.source == .antigravity }?.isDetected == true)
+        let bundles = AIUsageService.sorted(await sut.fetchAntigravityUsage())
+        #expect(bundles == [
+            AIUsageBundle(
+                provider: .antigravity,
+                accountID: "claude-and-gpt-models",
+                accountName: "Claude and GPT",
+                status: .available([
+                    AIUsageWindow(kind: .weekly, percentage: 75),
+                    AIUsageWindow(kind: .fiveHour, percentage: 0),
+                ]),
+                lastUpdatedDate: .distantPast
+            ),
+            AIUsageBundle(
+                provider: .antigravity,
+                accountID: "gemini-models",
+                accountName: "Gemini",
+                status: .available([
+                    AIUsageWindow(kind: .weekly, percentage: 50, resetDate: Date(timeIntervalSince1970: 1_796_710_665)),
+                    AIUsageWindow(kind: .fiveHour, percentage: 25, resetDate: Date(timeIntervalSince1970: 1_796_281_393)),
+                ]),
+                lastUpdatedDate: .distantPast
+            ),
+        ])
+        let recordedCalls = calls.withLock(\.self)
+        #expect(recordedCalls.map { $0.0 } == [URL(filePath: "/opt/homebrew/bin/agy")])
+        #expect(recordedCalls.map { $0.1 } == [["usage", "--json"]])
+    }
+
+    @Test
+    func fetchAntigravityUsage_reports_failed_row_when_cli_fails() async {
+        let sut = AIUsageService(.testDependencies(
+            fileManagerClient: testDependency(of: FileManagerClient.self) {
+                $0.fileExists = { $0 == "/usr/local/bin/agy" }
+            }
+        ))
+        #expect(await sut.fetchAntigravityUsage() == [
+            AIUsageBundle(provider: .antigravity, status: .failed, lastUpdatedDate: .distantPast),
+        ])
+    }
+
+    @Test
+    func fetchAntigravityUsage_returns_empty_when_cli_is_missing() async {
+        let sut = AIUsageService(.testDependencies())
+        #expect(await sut.fetchAntigravityUsage().isEmpty)
+    }
+}
+
 struct AIUsageServiceOpenCodexTests {
     private func response(_ statusCode: Int, _ body: String = "{}") -> (Data, URLResponse) {
         let url = URL(string: "https://example.com")!
@@ -319,7 +412,7 @@ struct AIUsageServiceOpenCodexTests {
             ),
         ])
         let recordedRequests = requests.withLock(\.self)
-        #expect(recordedRequests.count == 3)
+        #expect(recordedRequests.count == 4)
         #expect(recordedRequests.allSatisfy { $0.url?.host() == "127.0.0.1" && $0.url?.port == 10200 })
         #expect(recordedRequests.allSatisfy { $0.value(forHTTPHeaderField: "x-opencodex-api-key") == "ocx_admin_token" })
     }
@@ -346,6 +439,116 @@ struct AIUsageServiceOpenCodexTests {
     }
 
     @Test
+    func fetchOpenCodexUsage_adds_quota_pool_routes_without_account_endpoint_routes() async {
+        let sut = AIUsageService(.testDependencies(
+            httpClient: testDependency(of: HTTPClient.self) { [self] in
+                $0.data = { request in
+                    guard request.url?.path() == "/api/quota-pool" else {
+                        return response(200, #"{ "accounts": [] }"#)
+                    }
+                    return response(200, """
+                        {
+                          "schema": "ocx.quota-pool/1",
+                          "providers": [
+                            { "provider": "anthropic", "accounts": [ { "accountRef": "acct_a", "state": "available",
+                              "windows": [ { "kind": "weekly", "label": "Weekly", "usedPercent": 1 } ] } ], "pooled": { "windows": [] } },
+                            { "provider": "openai", "accounts": [], "pooled": { "windows": [ { "kind": "weekly", "label": "Weekly", "usedPercent": 2 } ] } },
+                            { "provider": "claude-cli", "accounts": [ { "accountRef": "acct_c", "state": "available",
+                              "windows": [ { "kind": "burst_5h", "label": "5-hour", "usedPercent": 3 } ] } ], "pooled": { "windows": [] } },
+                            { "provider": "cursor", "accounts": [ { "accountRef": "acct_cursor", "label": "o1a2b3c", "state": "available",
+                              "windows": [ { "kind": "monthly", "label": "Monthly", "usedPercent": 40, "resetsAt": "2026-12-31T00:00:00.000Z" } ] } ],
+                              "pooled": { "windows": [] } },
+                            { "provider": "google-antigravity", "accounts": [
+                              { "accountRef": "acct_g1", "label": "o111111", "state": "available",
+                                "windows": [ { "kind": "custom", "label": "Gem", "usedPercent": 25 } ] },
+                              { "accountRef": "acct_g2", "label": "o222222", "state": "reauth", "windows": [] }
+                            ], "pooled": { "windows": [] } },
+                            { "provider": "minimax", "accounts": [],
+                              "pooled": { "windows": [ { "kind": "burst_5h", "label": "5-hour", "used": 30, "limit": 120 } ] } },
+                            { "provider": "kimi", "accounts": [ { "accountRef": "acct_k", "state": "unknown", "windows": [] } ], "pooled": { "windows": [] } }
+                          ]
+                        }
+                        """)
+                }
+            }
+        ))
+        let bundles = AIUsageService.sorted(await sut.fetchOpenCodexUsage(excludingLoginsOf: [.claudeCode]))
+        #expect(bundles == [
+            AIUsageBundle(
+                provider: .openCodexRoute,
+                accountID: "openCodex/cursor/acct_cursor",
+                routeName: "cursor",
+                status: .available([
+                    AIUsageWindow(kind: .monthly, percentage: 40, resetDate: Date(timeIntervalSince1970: 1_798_675_200)),
+                ]),
+                lastUpdatedDate: .distantPast
+            ),
+            AIUsageBundle(
+                provider: .openCodexRoute,
+                accountID: "openCodex/google-antigravity/acct_g1",
+                accountName: "o111111",
+                routeName: "google-antigravity",
+                status: .available([AIUsageWindow(kind: .custom("Gem"), percentage: 25)]),
+                lastUpdatedDate: .distantPast
+            ),
+            AIUsageBundle(
+                provider: .openCodexRoute,
+                accountID: "openCodex/google-antigravity/acct_g2",
+                accountName: "o222222",
+                routeName: "google-antigravity",
+                status: .signInRequired,
+                lastUpdatedDate: .distantPast
+            ),
+            AIUsageBundle(
+                provider: .openCodexRoute,
+                accountID: "openCodex/kimi/acct_k",
+                routeName: "kimi",
+                status: .failed,
+                lastUpdatedDate: .distantPast
+            ),
+            AIUsageBundle(
+                provider: .openCodexRoute,
+                accountID: "openCodex/minimax",
+                routeName: "minimax",
+                status: .available([AIUsageWindow(kind: .fiveHour, percentage: 25)]),
+                lastUpdatedDate: .distantPast
+            ),
+        ])
+        let unfiltered = await sut.fetchOpenCodexUsage()
+        #expect(unfiltered.contains { $0.routeName == "claude-cli" })
+    }
+
+    @Test
+    func bundles_fromQuotaPool_ignores_unknown_schema() {
+        let pool = OpenCodexQuotaPoolResponse(
+            schema: "ocx.quota-pool/2",
+            providers: [
+                .init(provider: "cursor", pooled: .init(windows: [.init(kind: "weekly", usedPercent: FlexibleNumber(5))])),
+            ]
+        )
+        #expect(AIUsageService.bundles(from: pool, excluding: [], lastUpdatedDate: .distantPast).isEmpty)
+    }
+
+    @Test
+    func windows_fromQuotaPool_maps_kinds_and_derives_percentages() {
+        let poolWindows: [OpenCodexQuotaPoolResponse.Window] = [
+            .init(kind: "daily", label: "Daily", usedPercent: FlexibleNumber(10)),
+            .init(kind: "weekly", label: "Weekly (Opus)", usedPercent: FlexibleNumber(20), scopeModel: "Opus"),
+            .init(kind: "credits", label: "USD credits", used: FlexibleNumber(5), limit: FlexibleNumber(20)),
+            .init(kind: "custom", label: "Claude CLI limit", exhausted: true),
+            .init(kind: "credits", label: "Unlimited", used: FlexibleNumber(5)),
+            .init(kind: "weekly", label: "Weekly", usedPercent: FlexibleNumber(150)),
+        ]
+        #expect(AIUsageService.windows(from: poolWindows) == [
+            AIUsageWindow(kind: .daily, percentage: 10),
+            AIUsageWindow(kind: .weeklyModel("Opus"), percentage: 20),
+            AIUsageWindow(kind: .custom("USD credits"), percentage: 25),
+            AIUsageWindow(kind: .custom("Claude CLI limit"), percentage: 100),
+            AIUsageWindow(kind: .weekly, percentage: 100),
+        ])
+    }
+
+    @Test
     func sourceStates_enables_detected_sources_unless_overridden() {
         let storage = UserDefaultsClient.storage()
         let sut = AIUsageService(.testDependencies(
@@ -364,11 +567,12 @@ struct AIUsageServiceOpenCodexTests {
             AIUsageSourceState(source: .claudeCode, isDetected: false, isEnabled: false),
             AIUsageSourceState(source: .codex, isDetected: true, isEnabled: true),
             AIUsageSourceState(source: .grok, isDetected: false, isEnabled: false),
+            AIUsageSourceState(source: .antigravity, isDetected: false, isEnabled: false),
             AIUsageSourceState(source: .openCodex, isDetected: true, isEnabled: true),
         ])
         sut.setSource(.codex, isEnabled: false)
         sut.setSource(.grok, isEnabled: true)
-        #expect(sut.sourceStates().map(\.isEnabled) == [false, false, true, true])
+        #expect(sut.sourceStates().map(\.isEnabled) == [false, false, true, false, true])
     }
 
     @Test

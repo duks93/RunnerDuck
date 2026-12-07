@@ -37,5 +37,7 @@ public struct AIUsageWindow: Sendable, Equatable, Codable {
         case weekly
         case monthly
         case weeklyModel(String)
+        case daily
+        case custom(String)
     }
 }

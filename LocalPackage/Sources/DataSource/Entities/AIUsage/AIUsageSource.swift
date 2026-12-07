@@ -23,6 +23,7 @@ public enum AIUsageSource: String, Sendable, CaseIterable, Identifiable {
     case claudeCode
     case codex
     case grok
+    case antigravity
     case openCodex
 
     public var id: String { rawValue }
@@ -32,6 +33,7 @@ public enum AIUsageSource: String, Sendable, CaseIterable, Identifiable {
         case .claudeCode: .claudeCode
         case .codex: .codex
         case .grok: .grok
+        case .antigravity: .antigravity
         case .openCodex: nil
         }
     }

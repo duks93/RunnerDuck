@@ -71,6 +71,29 @@ public sealed class UsageCardBuilderTests
     }
 
     [Fact]
+    public void Build_shows_opencodex_route_with_daily_and_custom_windows()
+    {
+        var bundle = new AIUsageBundle(
+            AIUsageProvider.OpenCodexRoute,
+            AIUsageStatus.Available,
+            [new(AIUsageWindowKind.Custom("Gem"), 25), new(AIUsageWindowKind.Daily, 40)],
+            Now,
+            "openCodex/google-antigravity/acct_g1",
+            "o111111",
+            "google-antigravity"
+        );
+        var data = Build([bundle], UsageStrings.Korean);
+        Assert.Equal("Antigravity · o111111", data["smallRows"]![0]!["title"]!.GetValue<string>());
+        Assert.Equal("일간 60%", data["smallRows"]![0]!["compact"]!.GetValue<string>());
+        Assert.Equal(
+            new[] { "Gem", "일간" },
+            data["largeRows"]![0]!["windows"]!.AsArray().Select(window => window!["label"]!.GetValue<string>())
+        );
+        var customOnly = bundle with { Windows = [new(AIUsageWindowKind.Custom("Gem"), 25)] };
+        Assert.Equal("Gem 75%", Build([customOnly])["smallRows"]![0]!["compact"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void WithinBudget_stops_before_exceeding_line_budget()
     {
         var bundles = Enumerable.Repeat(ClaudeCodeBundle(), 4).ToList();
